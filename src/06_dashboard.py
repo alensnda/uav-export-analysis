@@ -279,6 +279,7 @@ HTML = r"""<!DOCTYPE html>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>__TITLE__</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' fill='%2304101C'/%3E%3Crect x='6' y='14' width='20' height='2' fill='%2337C2FF'/%3E%3Ccircle cx='16' cy='18' r='4' fill='%2337C2FF'/%3E%3C/svg%3E">
 <style>
   :root{
     --bg0:#04101C; --bg1:#082540; --bg2:#0B2E4E;
