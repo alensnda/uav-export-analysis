@@ -237,7 +237,7 @@ def build_payload() -> dict:
     flat = IO.read_table(C.CLEAN_FLAT)
     return {
         "meta": {
-            "title": "2026 年无人机出口数据大屏",
+            "title": "2026 无人机出口市场结构全景",
             "subtitle": f"HS {S['meta']['hs_code']} {S['meta']['hs_name']} · 出口 · 美元金额口径",
             "generated_at": S["generated_at"],
             "has_yoy": S["meta"]["has_yoy"],
@@ -345,6 +345,7 @@ HTML = r"""<!DOCTYPE html>
   .kpi{
     position:relative; padding:10px 14px 11px; border:1px solid var(--edge2);
     background:linear-gradient(180deg, rgba(20,58,92,.55), rgba(10,34,56,.28));
+    text-align:center;
   }
   .kpi::before{content:""; position:absolute; left:0; top:0; width:2px; height:100%;
                background:var(--cyan); opacity:.65;}
@@ -434,7 +435,7 @@ HTML = r"""<!DOCTYPE html>
 
   <header class="top">
     <div class="brand"><i></i>中国海关统计 · HS 8806 无人驾驶航空器</div>
-    <h1>2026 年无人机出口数据大屏<small>1-10 月 · 出口金额口径 · 不含数量</small></h1>
+    <h1>2026 无人机出口市场结构全景<small>1–10 月 · 金额口径 · 不含数量</small></h1>
     <div class="clock" id="clock"></div>
   </header>
 
@@ -562,8 +563,8 @@ document.title = DATA.meta.title;
 const K = DATA.kpi;
 document.getElementById("clock").innerHTML =
   "数据截止 2026-10-31<br><b>" + DATA.meta.generated_at.replace("T", " ").slice(0, 16) + "</b> · 生成";
-document.getElementById("foot-stamp").textContent = "清洗后 " + DATA.meta.rows_clean +
-  " 行 · 目的地 " + DATA.meta.n_partners + " 个 · 区域 " + DATA.meta.n_regions + " 个";
+document.getElementById("foot-stamp").textContent =
+  "目的地 " + DATA.meta.n_partners + " 个 · 区域 " + DATA.meta.n_regions + " 个";
 
 const kpis = [
   ["出口额 1–10 月", K.value_yi.toFixed(2), "亿美元", "月均 " + fmt1(K.avg_month) + " 百万美元"],
@@ -861,7 +862,7 @@ function drawHeat(){
       right:2, top:"center", itemWidth:9, itemHeight:96,
       text:["≥ +" + h.clip + "%", "≤ -" + h.clip + "%"],
       textStyle:{color:SUB, fontSize:8.5, formatter:v => v + "%"},
-      inRange:{color:["#A63A2A", "#3A2A2A", "#12314C", "#1B5A6B", "#37C2FF"]}
+      inRange:{color:["#FF4D4D", "#9E3C46", "#2E4A63", "#1B7FA8", "#3ED8FF"]}
     },
     series:[{
       type:"heatmap", data:rows,
