@@ -1,0 +1,103 @@
+{
+  "generated_at": "2026-12-15T15:43:27",
+  "hs_code": "8806",
+  "hs_name": "无人驾驶航空器",
+  "years_loaded": [
+    2026,
+    2025
+  ],
+  "period": "2026-01 ~ 2026-10 / 2025-01 ~ 2025-10",
+  "files": [
+    {
+      "year": 2026,
+      "encoding": "gb18030",
+      "rows": 1105,
+      "months": [
+        1,
+        2,
+        3,
+        4,
+        5,
+        6,
+        7,
+        8,
+        9,
+        10
+      ],
+      "partners": 156,
+      "modes": 8,
+      "value_usd_total": 2809285734.0,
+      "path": "D:\\PycharmProjects\\PythonProject5\\uav_export_analysis\\data\\raw\\export_2026_01_10.csv",
+      "size_bytes": 67101,
+      "md5": "18a8824c1f9da1728904d289bfb424b4"
+    },
+    {
+      "year": 2025,
+      "encoding": "gb18030",
+      "rows": 1751,
+      "months": [
+        1,
+        2,
+        3,
+        4,
+        5,
+        6,
+        7,
+        8,
+        9,
+        10
+      ],
+      "partners": 140,
+      "modes": 6,
+      "value_usd_total": 2464445336.0,
+      "path": "D:\\PycharmProjects\\PythonProject5\\uav_export_analysis\\data\\raw\\export_2025_01_10.csv",
+      "size_bytes": 154737,
+      "md5": "eb5dbf8fe460fc6251b76dcda4d29248"
+    }
+  ],
+  "checks": [
+    {
+      "item": "1-10 月出口额",
+      "csv": 2809285734.0,
+      "ref": 2809300000.0,
+      "rel_diff": 5.078133342825615e-06,
+      "pass": true,
+      "unit": "USD"
+    },
+    {
+      "item": "10 月出口额",
+      "csv": 366302510.0,
+      "ref": 366300000.0,
+      "rel_diff": 6.852306852306852e-06,
+      "pass": true,
+      "unit": "USD"
+    },
+    {
+      "item": "中国香港 1-10 月",
+      "csv": 468407530.0,
+      "ref": 468400000.0,
+      "rel_diff": 1.607600341588386e-05,
+      "pass": true,
+      "unit": "USD"
+    },
+    {
+      "item": "德国 1-10 月",
+      "csv": 275031908.0,
+      "ref": 275000000.0,
+      "rel_diff": 0.00011602909090909091,
+      "pass": true,
+      "unit": "USD"
+    },
+    {
+      "item": "出口额同比",
+      "csv": 0.13992617038919786,
+      "ref": 0.14,
+      "rel_diff": 7.382961080215633e-05,
+      "pass": true,
+      "unit": "比率"
+    }
+  ],
+  "checks_all_pass": true,
+  "general_trade_share_2026": 0.9982710608816981,
+  "stage1_rows": 2856
+}

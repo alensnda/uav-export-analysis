@@ -1,0 +1,31 @@
+{
+  "generated_at": "2026-12-15T15:43:49",
+  "rows_in": 2856,
+  "rows_out": 2192,
+  "rows_dropped_nonpositive": 0,
+  "value_dropped_usd": 0.0,
+  "value_in_usd": 5273731070.0,
+  "value_out_usd": 5273731070.0,
+  "value_rel_diff": 0.0,
+  "zero_filled_cells": 1531,
+  "unmapped_partners": [],
+  "regions": [
+    "东盟",
+    "中东",
+    "中亚独联体",
+    "其他",
+    "北美",
+    "南亚",
+    "大洋洲",
+    "拉美",
+    "日韩",
+    "欧洲其他",
+    "欧盟",
+    "港澳台",
+    "非洲"
+  ],
+  "rows_by_year": {
+    "2026": 1105,
+    "2025": 1087
+  }
+}
