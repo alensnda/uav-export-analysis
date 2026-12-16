@@ -467,7 +467,7 @@ HTML = r"""<!DOCTYPE html>
     </section>
 
     <section class="cell">
-      <div class="cell-h"><h2>区域份额 2026 / 2025</h2><span id="h-region"></span></div>
+      <div class="cell-h"><h2>区域份额 2026 / 2025</h2></div>
       <div class="cell-b"><div id="c_region" class="chart"></div></div>
     </section>
 
@@ -492,7 +492,7 @@ HTML = r"""<!DOCTYPE html>
   <main class="page" id="page-region" role="tabpanel" aria-labelledby="tab-region">
     <div class="board2">
       <section class="cell">
-        <div class="cell-h"><h2>区域月度堆叠</h2><span id="h-rm">fig09 · 13 个大区</span></div>
+        <div class="cell-h"><h2>区域月度堆叠</h2></div>
         <div class="cell-b"><div id="c_regm" class="chart"></div></div>
       </section>
 
@@ -584,7 +584,6 @@ document.getElementById("h-month").textContent =
 document.getElementById("h-ctr").textContent =
   "正 " + DATA.contribution.gainers + " / 负 " + DATA.contribution.losers + " 个市场";
 document.getElementById("h-top").textContent = "按出口额";
-document.getElementById("h-region").textContent = DATA.meta.n_regions + " 个大区";
 document.getElementById("h-quad").textContent =
   DATA.quadrant.points.length + " 个市场 · 横轴同比% / 纵轴份额 pp";
 document.getElementById("h-mode").textContent = DATA.meta.n_modes + " 种方式";
@@ -899,12 +898,9 @@ function drawCum(){
   }, true);
 }
 
-document.getElementById("h-rm").textContent =
-  "fig09 · " + DATA.region_month.series.length + " 个大区全量";
-document.getElementById("h-reg2").textContent =
-  DATA.region_contrib.names.length + " 个大区 · 增量 M$";
+document.getElementById("h-reg2").textContent = "增量 M$";
 document.getElementById("h-heat").textContent =
-  "fig11 · " + DATA.heatmap.partners.length + " 市场 × " +
+  DATA.heatmap.partners.length + " 市场 × " +
   DATA.heatmap.months.length + " 个月 · 色阶 ±" + DATA.heatmap.clip + "%";
 document.getElementById("h-cum").textContent = "派生口径 · 1–10 月累计";
 
