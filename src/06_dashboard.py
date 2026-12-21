@@ -418,7 +418,8 @@ HTML = r"""<!DOCTYPE html>
 
   @media (max-width:1180px){
     body{overflow:auto;}
-    .screen{height:auto; min-height:100vh; grid-template-rows:auto auto auto auto auto;}
+    .screen{position:static; width:auto; height:auto; transform:none;
+            min-height:100vh; grid-template-rows:auto auto auto auto auto;}
     .top{grid-template-columns:1fr; gap:6px; padding:14px 16px; text-align:center;}
     .top .clock{text-align:center;}
     .kpis{grid-template-columns:repeat(2,1fr); padding:10px 16px 0;}
