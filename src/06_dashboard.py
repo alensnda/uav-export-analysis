@@ -143,6 +143,79 @@ def cumulative(monthly: dict) -> dict:
     return {"months": monthly["months"], "cur": cur, "pre": pre, "yoy": yoy}
 
 
+def lorenz(df, top_n=60) -> dict:
+    """目的地金额降序的累计覆盖曲线（%）。尾部市场不画，改为文字备注合计占比。"""
+    cur = df[df["year"] == C.YEAR_CUR]
+    s = cur.groupby("partner_name")["value_usd"].sum().sort_values(ascending=False)
+    total = float(s.sum()) or 1.0
+    n = int(len(s))
+    head = s.head(top_n)
+    cum = (head.cumsum() / total * 100).tolist()
+    return {
+        "n": n,
+        "ranks": list(range(1, len(head) + 1)),
+        "cum": [_num(v, 1) for v in cum],
+        "top10": _num(float(s.head(10).sum()) / total * 100, 1),
+        "top20": _num(float(s.head(20).sum()) / total * 100, 1),
+        "top50": _num(float(s.head(50).sum()) / total * 100, 1),
+        "tail_n": max(0, n - top_n),
+        "tail_share": _num(max(0.0, 100 - (cum[-1] if cum else 0)), 1),
+    }
+
+
+def tiers(df) -> dict:
+    """按金额分位四等分：每档市场数≈n/4，对比市场数与金额占比。"""
+    cur = df[df["year"] == C.YEAR_CUR]
+    s = cur.groupby("partner_name")["value_usd"].sum().sort_values(ascending=False)
+    total = float(s.sum()) or 1.0
+    n = int(len(s))
+    k = max(1, math.ceil(n / 4))
+    labels, counts, shares = [], [], []
+    for i, name in enumerate(["头部 25%", "中上 25%", "中下 25%", "尾部 25%"]):
+        part = s.iloc[i * k:(i + 1) * k]
+        if part.empty:
+            continue
+        labels.append(name)
+        counts.append(int(len(part)))
+        shares.append(_num(float(part.sum()) / total * 100, 2))
+    return {"labels": labels, "counts": counts, "shares": shares, "n": n}
+
+
+def churn(df) -> dict:
+    """2025→2026 市场进出：新增 / 存量 / 流失 的市场数与金额（百万美元）。"""
+    cur = df[df["year"] == C.YEAR_CUR].groupby("partner_name")["value_usd"].sum()
+    pre = df[df["year"] == C.YEAR_PRE].groupby("partner_name")["value_usd"].sum()
+    if pre.empty:
+        return {"labels": [], "counts": [], "cur_m": [], "pre_m": []}
+    new = cur.index.difference(pre.index)
+    lost = pre.index.difference(cur.index)
+    keep = cur.index.intersection(pre.index)
+    return {
+        "labels": ["新增", "存量", "流失"],
+        "counts": [int(len(new)), int(len(keep)), int(len(lost))],
+        "cur_m": [_num(float(cur.reindex(new).fillna(0).sum()) / 1e6, 1),
+                  _num(float(cur.loc[keep].sum()) / 1e6, 1), 0.0],
+        "pre_m": [0.0,
+                  _num(float(pre.loc[keep].sum()) / 1e6, 1),
+                  _num(float(pre.reindex(lost).fillna(0).sum()) / 1e6, 1)],
+    }
+
+
+def first_seen(df) -> dict:
+    """2026 新增市场（2025 无记录）在当年首次出现的月份分布。"""
+    cur = df[df["year"] == C.YEAR_CUR]
+    pre = df[df["year"] == C.YEAR_PRE]
+    months = sorted(cur["month"].unique().tolist())
+    if pre.empty:
+        return {"months": months, "counts": [0] * len(months), "n_new": 0}
+    new = set(cur["partner_name"]) - set(pre["partner_name"])
+    sub = cur[cur["partner_name"].isin(new)]
+    first = sub.groupby("partner_name")["month"].min()
+    return {"months": months,
+            "counts": [int((first == m).sum()) for m in months],
+            "n_new": int(len(new))}
+
+
 def build_payload() -> dict:
     S = IO.read_json(C.SUMMARY_JSON)
     ms = IO.read_table(C.MONTH_SUMMARY)
@@ -270,6 +343,10 @@ def build_payload() -> dict:
         "region_contrib": region_contrib(r),
         "heatmap": heatmap(flat),
         "cumulative": cumulative(monthly),
+        "lorenz": lorenz(flat),
+        "tiers": tiers(flat),
+        "churn": churn(flat),
+        "first_seen": first_seen(flat),
     }
 
 
@@ -447,6 +524,8 @@ HTML = r"""<!DOCTYPE html>
             aria-selected="true" aria-controls="page-overview">概览<em>7 图</em></button>
     <button class="tab" role="tab" data-p="region" id="tab-region"
             aria-selected="false" aria-controls="page-region">区域与增速<em>4 图</em></button>
+    <button class="tab" role="tab" data-p="profile" id="tab-profile"
+            aria-selected="false" aria-controls="page-profile">市场画像<em>4 图</em></button>
     <span class="tip">点击标签切换图表组，数据口径一致</span>
   </nav>
 
@@ -473,8 +552,8 @@ HTML = r"""<!DOCTYPE html>
     </section>
 
     <section class="cell">
-      <div class="cell-h"><h2>份额—增速四象限</h2><span id="h-quad">横轴 同比% / 纵轴 份额 pp</span></div>
-      <div class="cell-b"><div id="c_quad" class="chart"></div></div>
+      <div class="cell-h"><h2>累计出口额与累计同比</h2><span id="h-cum">累计口径</span></div>
+      <div class="cell-b"><div id="c_cum" class="chart"></div></div>
     </section>
 
     <section class="cell slim">
@@ -508,8 +587,32 @@ HTML = r"""<!DOCTYPE html>
       </section>
 
       <section class="cell">
-        <div class="cell-h"><h2>累计出口额与累计同比</h2><span id="h-cum">累计口径</span></div>
-        <div class="cell-b"><div id="c_cum" class="chart"></div></div>
+        <div class="cell-h"><h2>份额—增速四象限</h2><span id="h-quad">横轴 同比% / 纵轴 份额 pp</span></div>
+        <div class="cell-b"><div id="c_quad" class="chart"></div></div>
+      </section>
+    </div>
+  </main>
+
+  <main class="page" id="page-profile" role="tabpanel" aria-labelledby="tab-profile">
+    <div class="board2">
+      <section class="cell">
+        <div class="cell-h"><h2>市场长尾曲线</h2><span id="h-lor"></span></div>
+        <div class="cell-b"><div id="c_lor" class="chart"></div></div>
+      </section>
+
+      <section class="cell">
+        <div class="cell-h"><h2>市场分层（分位四档）</h2><span id="h-tier"></span></div>
+        <div class="cell-b"><div id="c_tier" class="chart"></div></div>
+      </section>
+
+      <section class="cell">
+        <div class="cell-h"><h2>市场进出</h2><span id="h-churn"></span></div>
+        <div class="cell-b"><div id="c_churn" class="chart"></div></div>
+      </section>
+
+      <section class="cell">
+        <div class="cell-h"><h2>新增市场首次出现月份</h2><span id="h-first"></span></div>
+        <div class="cell-b"><div id="c_first" class="chart"></div></div>
       </section>
     </div>
   </main>
@@ -789,7 +892,7 @@ function drawCon(){
   }, true);
 }
 
-drawMonth(); drawCtr(); drawTop(); drawRegion(); drawQuad(); drawMode(); drawCon();
+drawMonth(); drawCtr(); drawTop(); drawRegion(); drawCum(); drawMode(); drawCon();
 
 /* ── 标签页：区域与增速（懒初始化，避免隐藏容器尺寸为 0）── */
 const PALETTE = [CYAN, ORANGE, MINT, BLUE, "#8E7CC3", "#F2C14E", "#6FA8DC", STEEL,
@@ -905,10 +1008,125 @@ document.getElementById("h-heat").textContent =
   DATA.heatmap.months.length + " 个月 · 色阶 ±" + DATA.heatmap.clip + "%";
 document.getElementById("h-cum").textContent = "派生口径 · 1–10 月累计";
 
+/* —— 第三页：市场画像 —— */
+function drawLorenz(){
+  const c = init("c_lor");
+  const d = DATA.lorenz;
+  const marks = [[10, d.top10], [20, d.top20], [50, d.top50]];
+  c.setOption({
+    grid:{left:42, right:18, top:30, bottom:34},
+    tooltip:Object.assign({trigger:"axis", axisPointer:{type:"line"},
+      formatter: p => `前 ${p[0].axisValue} 个市场<br/>累计覆盖 ${p[0].data}%`}, tip),
+    xAxis:{type:"category", boundaryGap:false, data:d.ranks,
+           name:"市场名次", nameTextStyle:{color:DIM, fontSize:9},
+           axisLine:{lineStyle:{color:EDGE}}, axisTick:{show:false}, axisLabel:axLabel},
+    yAxis:{type:"value", max:105, interval:20, splitLine:splitLine,
+           axisLabel:Object.assign({}, axLabel, {
+             formatter: v => v > 100 ? "" : v + "%"})},
+    series:[{
+      type:"line", step:"end", symbol:"none", smooth:false,
+      lineStyle:{width:1.6, color:CYAN},
+      areaStyle:{opacity:.18, color:CYAN},
+      data:d.cum,
+      markPoint:{symbolSize:34, label:{color:"#04101C", fontSize:9, fontWeight:"bold"},
+        data:marks.map(([x, v]) => ({name:"覆盖"+v+"%", value:v, xAxis:x-1, yAxis:v,
+          itemStyle:{color:MINT}}))}
+    }]
+  }, true);
+  document.getElementById("h-lor").textContent =
+    d.n + " 个市场 · 尾部 " + d.tail_n + " 个合计 " + d.tail_share + "%";
+}
+
+function drawTiers(){
+  const c = init("c_tier");
+  const d = DATA.tiers;
+  c.setOption({
+    grid:{left:38, right:46, top:34, bottom:26},
+    tooltip:Object.assign({trigger:"axis", axisPointer:{type:"shadow"}}, tip),
+    legend:{top:0, right:52, itemWidth:8, itemHeight:8, textStyle:{color:SUB, fontSize:9}},
+    xAxis:{type:"category", data:d.labels, axisLine:{lineStyle:{color:EDGE}},
+           axisTick:{show:false}, axisLabel:axLabel},
+    yAxis:[
+      {type:"value", name:"市场数", nameTextStyle:{color:DIM, fontSize:9},
+       splitLine:splitLine, axisLabel:axLabel},
+      {type:"value", name:"", max:115, splitLine:{show:false},
+       axisLabel:Object.assign({}, axLabel, {formatter:"{value}%"})}
+    ],
+    series:[
+      {name:"市场数", type:"bar", barWidth:26, itemStyle:{color:BLUE},
+       data:d.counts.map(v => ({value:v, label:{show:true, position:"top",
+         color:SUB, fontSize:9}}))},
+      {name:"金额占比", type:"line", yAxisIndex:1, symbol:"circle", symbolSize:6,
+       lineStyle:{width:1.8, color:ORANGE}, itemStyle:{color:ORANGE},
+       data:d.shares.map(v => ({value:v, label:{show:true, position:"top",
+         color:ORANGE, fontSize:9, formatter:"{c}%"}}))}
+    ]
+  }, true);
+  document.getElementById("h-tier").textContent = "每档约 " + d.counts[0] + " 个市场";
+}
+
+function drawChurn(){
+  const c = init("c_churn");
+  const d = DATA.churn;
+  if (!d.labels.length) return;
+  /* 三类金额相差三个数量级（2803.9 / 5.4 / 0.8），同轴柱形会让小的两根消失，
+     故柱高用市场数，金额放进柱顶标签与 tooltip */
+  const amt = [d.cur_m[0], d.cur_m[1], d.pre_m[2]];
+  const colors = [MINT, CYAN, "#5C7893"];
+  c.setOption({
+    grid:{left:46, right:20, top:36, bottom:26},
+    tooltip:Object.assign({trigger:"axis", axisPointer:{type:"shadow"},
+      formatter: p => {
+        const i = p[0].dataIndex;
+        return p[0].axisValue + "<br/>市场数 " + d.counts[i] + " 个<br/>金额 " +
+               amt[i].toFixed(1) + " M$";
+      }}, tip),
+    xAxis:{type:"category", data:d.labels, axisLine:{lineStyle:{color:EDGE}},
+           axisTick:{show:false}, axisLabel:axLabel},
+    yAxis:{type:"value", name:"市场数", nameTextStyle:{color:DIM, fontSize:9},
+           minInterval:1, splitLine:splitLine, axisLabel:axLabel},
+    series:[{
+      type:"bar", barWidth:34,
+      data:d.counts.map((v, i) => ({
+        value:v, itemStyle:{color:colors[i], borderRadius:[2,2,0,0]},
+        label:{show:true, position:"top", color:SUB, fontSize:9,
+               formatter:v + " 个 · " + amt[i].toFixed(1) + " M$"}}))
+    }]
+  }, true);
+  document.getElementById("h-churn").textContent =
+    "新增 " + d.counts[0] + " · 流失 " + d.counts[2] + " · 存量 " + d.counts[1];
+}
+
+function drawFirstSeen(){
+  const c = init("c_first");
+  const d = DATA.first_seen;
+  c.setOption({
+    grid:{left:38, right:16, top:26, bottom:26},
+    tooltip:Object.assign({trigger:"axis", axisPointer:{type:"shadow"}}, tip),
+    xAxis:{type:"category", data:d.months.map(x => x + "月"),
+           axisLine:{lineStyle:{color:EDGE}}, axisTick:{show:false}, axisLabel:axLabel},
+    yAxis:{type:"value", name:"新增市场数", nameTextStyle:{color:DIM, fontSize:9},
+           minInterval:1, splitLine:splitLine, axisLabel:axLabel},
+    series:[{
+      type:"bar", barWidth:"46%",
+      itemStyle:{color:params => params.value ? MINT : "transparent",
+                 borderRadius:[2,2,0,0]},
+      data:d.counts.map(v => ({value:v, label:{show:v>0, position:"top",
+        color:MINT, fontSize:9}}))
+    }]
+  }, true);
+  document.getElementById("h-first").textContent = "共 " + d.n_new + " 个新市场";
+}
+
 const regionDrawOnce = () => {
-  drawRegionMonth(); drawRegionContrib(); drawHeat(); drawCum();
+  drawRegionMonth(); drawRegionContrib(); drawHeat(); drawQuad();
 };
 let regionReady = false;
+
+const profileDrawOnce = () => {
+  drawLorenz(); drawTiers(); drawChurn(); drawFirstSeen();
+};
+let profileReady = false;
 
 /* 单一 resize 入口：切换标签、ResizeObserver、窗口缩放都只标记脏，同一帧内合并执行一次 */
 let resizePending = false;
@@ -936,6 +1154,10 @@ function showPage(key){
   if (key === "region" && !regionReady) {
     regionReady = true;
     regionDrawOnce();
+  }
+  if (key === "profile" && !profileReady) {
+    profileReady = true;
+    profileDrawOnce();
   }
   resizeAll();
 }
@@ -971,7 +1193,7 @@ def main() -> None:
     OUT_HTML.write_text(html, encoding="utf-8")
 
     size_mb = OUT_HTML.stat().st_size / 1024 / 1024
-    print(f"  面板 7 个：月度 / 增量 / Top10 / 区域 / 四象限 / 贸易方式 / 集中度")
+    print(f"  面板 7 个：月度 / 增量 / Top10 / 区域 / 累计 / 贸易方式 / 集中度")
     print(f"  数据点：月度 {len(payload['monthly']['months'])} 个、"
           f"目的地 {len(payload['top10']['names'])} 个、"
           f"四象限 {len(payload['quadrant']['points'])} 个、"
