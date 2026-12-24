@@ -306,7 +306,7 @@ def fig08(gq: pd.DataFrame) -> None:
                        label=f"{k}（{int(m.sum())}）", edgecolor="white", linewidth=0.7)
     ax.axhline(0, color=C.C_DARK, linewidth=1)
     ax.axvline(0, color=C.C_DARK, linewidth=1)
-    lim_x = np.nanpercentile(np.abs(x), 97) * 1.15 or 10
+    lim_x = min(250.0, float(np.nanpercentile(np.abs(x), 97)) * 1.15) or 250.0
     lim_y = np.nanpercentile(np.abs(y), 97) * 1.15 or 1
     ax.set_xlim(-lim_x, lim_x)
     ax.set_ylim(-lim_y, lim_y)
@@ -391,8 +391,8 @@ def fig11(df: pd.DataFrame, top_n: int = C.TOP_N) -> None:
         return skip("fig11", "同比样本不足")
     fig, ax = plt.subplots(figsize=(10, 7))
     data = yoy.to_numpy(dtype=float) * 100
-    vmax = np.nanpercentile(np.abs(data), 95)
-    vmax = float(vmax) if np.isfinite(vmax) and vmax > 0 else 100.0
+    vmax = min(250.0, float(np.nanpercentile(np.abs(data), 95)))
+    vmax = vmax if np.isfinite(vmax) and vmax > 0 else 100.0
     im = ax.imshow(np.clip(data, -vmax, vmax), aspect="auto", cmap="RdYlGn",
                    vmin=-vmax, vmax=vmax)
     ax.set_xticks(range(len(C.MONTHS)))
@@ -439,6 +439,142 @@ def fig12(mode: pd.DataFrame) -> None:
          "一般贸易占比接近 100%，说明出口以自主生产、自主品牌方式为主。")
 
 
+def fig13(df: pd.DataFrame, top_n: int = 60) -> None:
+    """目的地长尾：累计覆盖曲线，尾部合并为一句注释。"""
+    cur = df[df["year"] == C.YEAR_CUR]
+    if cur.empty:
+        return skip("fig13", "无本期数据")
+    s = cur.groupby("partner_name")["value_usd"].sum().sort_values(ascending=False)
+    total = float(s.sum()) or 1.0
+    n = int(len(s))
+    head = s.head(top_n)
+    cum = (head.cumsum() / total * 100).to_numpy()
+    fig, ax = plt.subplots(figsize=(9.6, 5.4))
+    xs = np.arange(1, len(head) + 1)
+    ax.step(xs, cum, where="post", color=C.C_PRIMARY, linewidth=2, label="累计覆盖")
+    ax.fill_between(xs, cum, step="post", color=C.C_PRIMARY, alpha=0.12)
+    for k, c in ((10, C.C_ACCENT), (20, "#00A6A6"), (50, C.C_DARK)):
+        if n >= k:
+            v = float(s.head(k).sum() / total * 100)
+            ax.scatter([k], [v], s=46, color=c, zorder=5)
+            ax.annotate(f"前 {k} 名 {v:.1f}%", (k, v), textcoords="offset points",
+                        xytext=(9, -13), fontsize=9)
+    tail = 100 - (cum[-1] if len(cum) else 0)
+    ax.set_xlim(1, len(head))
+    ax.set_ylim(0, 104)
+    finish(ax, f"目的地长尾：前 20 名覆盖 {s.head(20).sum() / total * 100:.1f}% 的金额",
+           "累计覆盖（%）", "目的地名次")
+    ax.legend(loc="lower right", fontsize=9)
+    fig.tight_layout()
+    save(fig, "fig13_市场长尾曲线.png", "目的地金额的累计覆盖曲线",
+         f"共 {n} 个市场；第 {top_n} 名之后 {n - top_n} 个市场合计仅 {tail:.1f}%。")
+
+
+def fig14(df: pd.DataFrame) -> None:
+    """市场分层：按金额分位四等分，对比市场数与金额占比。"""
+    cur = df[df["year"] == C.YEAR_CUR]
+    if cur.empty:
+        return skip("fig14", "无本期数据")
+    s = cur.groupby("partner_name")["value_usd"].sum().sort_values(ascending=False)
+    total = float(s.sum()) or 1.0
+    n = int(len(s))
+    k = max(1, int(np.ceil(n / 4)))
+    labels, counts, shares = [], [], []
+    for i, name in enumerate(["头部 25%", "中上 25%", "中下 25%", "尾部 25%"]):
+        part = s.iloc[i * k:(i + 1) * k]
+        if part.empty:
+            continue
+        labels.append(name)
+        counts.append(int(len(part)))
+        shares.append(float(part.sum() / total * 100))
+    fig, ax = plt.subplots(figsize=(9.4, 5.2))
+    x = np.arange(len(labels))
+    ax.bar(x, counts, width=0.55, color=C.C_LIGHT, label="市场数")
+    ax.set_ylabel("市场数（个）", fontsize=10)
+    ax.set_ylim(0, max(counts) * 1.22)
+    ax2 = ax.twinx()
+    ax2.plot(x, shares, color=C.C_ACCENT, marker="o", linewidth=2, label="金额占比")
+    for xi, v in zip(x, shares):
+        ax2.annotate(f"{v:.2f}%", (xi, v), textcoords="offset points", xytext=(0, 9),
+                     ha="center", fontsize=9, color=C.C_ACCENT)
+    ax2.set_ylabel("金额占比（%）", fontsize=10)
+    ax2.set_ylim(0, max(shares) * 1.25)
+    ax.set_xticks(x)
+    ax.set_xticklabels(labels, fontsize=10)
+    ax.grid(axis="y", color=C.C_GRID, linewidth=0.8)
+    ax.set_axisbelow(True)
+    h1, l1 = ax.get_legend_handles_labels()
+    h2, l2 = ax2.get_legend_handles_labels()
+    ax.legend(h1 + h2, l1 + l2, loc="upper right", fontsize=9)
+    ax.set_title(f"市场分层：四档各约 {k} 个市场，金额高度集中", fontsize=13,
+                 fontweight="bold", loc="left", pad=12)
+    fig.tight_layout()
+    save(fig, "fig14_市场分层.png", "按分位数四等分的市场分层",
+         f"每档约 {k} 个市场；头部 25% 占据 {shares[0]:.2f}% 的金额。")
+
+
+def fig15(df: pd.DataFrame) -> None:
+    """市场进出：新增 / 存量 / 流失 的市场数与金额。"""
+    cur = df[df["year"] == C.YEAR_CUR].groupby("partner_name")["value_usd"].sum()
+    pre = df[df["year"] == C.YEAR_PRE].groupby("partner_name")["value_usd"].sum()
+    if pre.empty:
+        return skip("fig15", "缺少 2025 年同期数据")
+    new = cur.index.difference(pre.index)
+    lost = pre.index.difference(cur.index)
+    keep = cur.index.intersection(pre.index)
+    labels = ["新增", "存量", "流失"]
+    counts = [len(new), len(keep), len(lost)]
+    amts = [float(cur.reindex(new).fillna(0).sum()) / 1e6,
+            float(cur.loc[keep].sum()) / 1e6,
+            float(pre.reindex(lost).fillna(0).sum()) / 1e6]
+    colors = ["#00A6A6", C.C_PRIMARY, C.C_GREY]
+    fig, ax = plt.subplots(figsize=(8.6, 4.8))
+    x = np.arange(len(labels))
+    ax.bar(x, counts, width=0.5, color=colors)
+    for xi, c, a in zip(x, counts, amts):
+        ax.annotate(f"{c} 个 · {a:,.1f} M$", (xi, c), textcoords="offset points",
+                    xytext=(0, 5), ha="center", fontsize=9)
+    ax.set_xticks(x)
+    ax.set_xticklabels(labels, fontsize=10)
+    ax.set_ylabel("市场数（个）", fontsize=10)
+    ax.set_ylim(0, max(counts) * 1.2)
+    finish(ax, f"市场进出：新增 {len(new)} 个市场只带来 {amts[0]:,.1f} M$", "市场数（个）")
+    ax.grid(axis="x", visible=False)
+    fig.tight_layout()
+    save(fig, "fig15_市场进出.png", "2025 至 2026 年的市场新增与流失",
+         f"2026 年 {len(cur)} 个市场 = 存量 {len(keep)} + 新增 {len(new)}；"
+         f"流失 {len(lost)} 个，带走 {amts[2]:,.1f} M$。")
+
+
+def fig16(df: pd.DataFrame) -> None:
+    """新增市场在 2026 年的首次出现月份分布。"""
+    cur = df[df["year"] == C.YEAR_CUR]
+    pre = df[df["year"] == C.YEAR_PRE]
+    if cur.empty or pre.empty:
+        return skip("fig16", "缺少 2025 年同期数据")
+    new = set(cur["partner_name"]) - set(pre["partner_name"])
+    sub = cur[cur["partner_name"].isin(new)]
+    first = sub.groupby("partner_name")["month"].min()
+    months = list(C.MONTHS)
+    counts = [int((first == m).sum()) for m in months]
+    fig, ax = plt.subplots(figsize=(8.8, 4.6))
+    x = np.arange(len(months))
+    ax.bar(x, counts, width=0.5, color="#00A6A6")
+    for xi, v in zip(x, counts):
+        if v:
+            ax.annotate(str(v), (xi, v), textcoords="offset points", xytext=(0, 4),
+                        ha="center", fontsize=9)
+    ax.set_xticks(x)
+    ax.set_xticklabels([f"{m}月" for m in months], fontsize=9.5)
+    ax.set_ylabel("新增市场数（个）", fontsize=10)
+    ax.set_ylim(0, max(counts) * 1.25 if max(counts) else 1)
+    finish(ax, f"新增市场首次出现月份：全年 {len(new)} 个", "新增市场数（个）")
+    ax.grid(axis="x", visible=False)
+    fig.tight_layout()
+    save(fig, "fig16_新增市场月份.png", "2026 年新增市场的首次出现月份",
+         "仅统计本期有、基期无贸易的市场；1 月与 3 月为新增高峰。")
+
+
 def main() -> None:
     IO.section("04 可视化：生成图表")
     ms = IO.read_table(C.MONTH_SUMMARY)
@@ -467,6 +603,10 @@ def main() -> None:
     fig10(r)
     fig11(df)
     fig12(mode)
+    fig13(df)
+    fig14(df)
+    fig15(df)
+    fig16(df)
 
     IO.write_json(FIG_INDEX, C.OUT_FIG / "figure_index.json")
     print(f"\n共生成 {len(FIG_INDEX)} 张图，索引：{C.OUT_FIG / 'figure_index.json'}")
