@@ -411,7 +411,8 @@ let sel = null;            // 当前选中的市场名，空表示未选中
 const drawnSel = {};       // 每张图最近一次绘制时用的选中值，用于按需重绘
 function init(id){
   const el = document.getElementById(id);
-  if (charts[id]) charts[id].dispose();
+  // 已有实例时复用：setOption(...,true) 已是全量替换，避免反复销毁导致的重播动画与点击丢失
+  if (charts[id] && !charts[id].isDisposed()) return charts[id];
   const c = echarts.init(el, null, {renderer:"canvas"});
   // 统一开启无障碍描述：ECharts 会把图表摘要写入容器 aria-label
   const setOption = c.setOption.bind(c);
@@ -1018,12 +1019,12 @@ function paintSelCard(){
   document.getElementById("sel-x").onclick = () => setSel(null);
 }
 
-function setSel(name){
+function setSel(name, jump){
   sel = name || null;
   document.getElementById("btn-clear").classList.toggle("on", !!sel);
   document.getElementById("q").value = sel || "";
   paintSelCard();
-  if (sel && (QUAD_NAMES.has(sel) || DATA.heatmap.partners.indexOf(sel) >= 0)
+  if (jump && sel && (QUAD_NAMES.has(sel) || DATA.heatmap.partners.indexOf(sel) >= 0)
       && !document.getElementById("page-region").classList.contains("on")) {
     showPage("region");
   }
@@ -1038,9 +1039,9 @@ document.getElementById("mkt-list").innerHTML =
 function pickFromQuery(){
   const v = qEl.value.trim();
   if (!v) return;
-  if (MARKET[v]) return setSel(v);
+  if (MARKET[v]) return setSel(v, true);
   const hit = DATA.markets.filter(m => m.n.indexOf(v) >= 0)[0];
-  if (hit) setSel(hit.n);
+  if (hit) setSel(hit.n, true);
 }
 qEl.addEventListener("change", pickFromQuery);
 qEl.addEventListener("keydown", e => { if (e.key === "Enter") pickFromQuery(); });
