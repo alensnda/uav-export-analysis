@@ -216,6 +216,46 @@ def first_seen(df) -> dict:
             "n_new": int(len(new))}
 
 
+def market_series(df, months) -> dict:
+    """每个市场的月度金额（百万美元），用于选中市场时在月度图上叠加曲线。"""
+    cur = df[df["year"] == C.YEAR_CUR]
+    if cur.empty:
+        return {}
+    m = (cur.groupby(["partner_name", "month"])["value_usd"].sum()
+         .unstack(fill_value=0.0).reindex(columns=months, fill_value=0.0))
+    return {str(k): [_num(v / 1e6, 1) for v in row] for k, row in m.iterrows()}
+
+
+def market_rows(p: pd.DataFrame, gq: pd.DataFrame) -> list:
+    """全量市场清单：金额、份额、同比、份额变化、增量与象限，供搜索、选中卡与表格使用。"""
+    q = {}
+    if not gq.empty:
+        for _, x in gq.iterrows():
+            q[str(x["partner_name"])] = (str(x["quadrant"]), _num(x["delta_pp"], 2),
+                                         _num(x["yoy_pct"], 1))
+    has_pre = "value_2025" in p.columns
+    out = []
+    for _, x in p.iterrows():
+        name = str(x["partner_name"])
+        v26 = float(x["value_2026"]) if pd.notna(x["value_2026"]) else 0.0
+        if v26 <= 0:            # 仅 2025 有记录的市场不计入 2026 目的市场
+            continue
+        v25 = (float(x["value_2025"]) if has_pre and pd.notna(x["value_2025"]) else None)
+        quad, dpp, yy = q.get(name, (None, None, None))
+        out.append({
+            "n": name,
+            "r": str(x["region"]),
+            "v": _num(v26 / 1e6, 1),
+            "s": _num(float(x["share_2026"]) * 100, 2) if pd.notna(x["share_2026"]) else None,
+            "y": yy,
+            "d": dpp,
+            "dm": _num((v26 - v25) / 1e6, 1) if v25 is not None else None,
+            "q": quad,
+        })
+    out.sort(key=lambda z: -(z["v"] or 0))
+    return out
+
+
 def build_payload() -> dict:
     S = IO.read_json(C.SUMMARY_JSON)
     ms = IO.read_table(C.MONTH_SUMMARY)
@@ -347,6 +387,8 @@ def build_payload() -> dict:
         "tiers": tiers(flat),
         "churn": churn(flat),
         "first_seen": first_seen(flat),
+        "markets": market_rows(p, gq),
+        "series_by_market": market_series(flat, months),
     }
 
 
@@ -478,7 +520,7 @@ HTML = r"""<!DOCTYPE html>
   .cell-h{display:flex; align-items:baseline; gap:8px; padding:9px 12px 0;}
   .cell-h h2{margin:0; font-size:12.5px; font-weight:600; letter-spacing:.1em; color:#D6E8F6;}
   .cell-h span{color:var(--dim); font-size:10px; letter-spacing:.06em;}
-  .cell-b{flex:1; min-height:0; padding:2px 6px 6px;}
+  .cell-b{position:relative; flex:1; min-height:0; padding:2px 6px 6px;}
   .chart{width:100%; height:100%;}
 
   .cell.slim{display:grid; grid-template-rows:1fr 1fr;}
@@ -493,6 +535,70 @@ HTML = r"""<!DOCTYPE html>
   .foot .sep{width:1px; height:12px; background:rgba(74,146,204,.3);}
   .foot .hl{color:#8FB4D2;}
 
+  /* ── 工具条：搜索市场 / 导出 ── */
+  .tools{margin-left:auto; align-self:center; display:flex; align-items:center; gap:6px;
+         padding-right:2px;}
+  .tools input{
+    width:126px; height:23px; padding:0 8px; font-family:inherit; font-size:10.5px;
+    letter-spacing:.05em; color:var(--txt); background:rgba(10,34,56,.86); outline:none;
+    border:1px solid rgba(74,146,204,.34);
+  }
+  .tools input::placeholder{color:var(--dim);}
+  .tools input:focus{border-color:var(--cyan);}
+  .tools button{
+    appearance:none; cursor:pointer; height:23px; padding:0 9px; font-family:inherit;
+    font-size:10px; letter-spacing:.08em; color:#9FC2DA; background:rgba(10,34,56,.86);
+    border:1px solid rgba(74,146,204,.34); transition:color .15s, border-color .15s;
+  }
+  .tools button:hover{color:#EAF6FF; border-color:var(--cyan);}
+  .tools button.sel{display:none; color:#04101C; background:var(--cyan); border-color:var(--cyan);}
+  .tools button.sel.on{display:inline-block;}
+
+  /* ── 选中市场信息（贴在标签栏内，不遮挡图表） ── */
+  .selcard{
+    display:none; align-items:center; gap:10px; align-self:center;
+    margin-left:14px; padding-left:14px; white-space:nowrap; letter-spacing:.04em;
+    border-left:1px solid rgba(74,146,204,.3); font-size:10px; color:#8FB4D2;
+  }
+  .selcard.on{display:flex;}
+  .selcard .who{display:flex; align-items:baseline; gap:5px;}
+  .selcard .who b{font-size:11.5px; font-weight:600; color:#EAF6FF;}
+  .selcard .who i{font-style:normal; font-size:9px; color:var(--dim);}
+  .selcard .kv{font-size:9px; color:var(--dim);}
+  .selcard .kv b{margin-left:4px; font-size:11px; font-weight:600; color:#D6E8F6;
+                 font-variant-numeric:tabular-nums;}
+  .selcard .tag{font-size:9px; color:#8FB4D2; padding-left:10px;
+                border-left:1px solid rgba(74,146,204,.2);}
+  .selcard .x{cursor:pointer; color:#6E93B2; font-size:11px; padding-left:4px;}
+  .selcard .x:hover{color:var(--cyan);}
+
+  /* ── 图 / 表切换 ── */
+  .sub{position:relative;}
+  .tbtn{
+    position:absolute; right:7px; top:6px; z-index:3; appearance:none; cursor:pointer;
+    height:16px; padding:0 6px; font-family:inherit; font-size:9px; letter-spacing:.06em;
+    color:#6E93B2; background:rgba(8,30,50,.72); border:1px solid rgba(74,146,204,.28);
+  }
+  .tbtn:hover{color:var(--cyan); border-color:var(--cyan);}
+  .tbtn.on{color:#04101C; background:var(--cyan); border-color:var(--cyan);}
+  .tbl{
+    position:absolute; inset:4px 6px 6px; display:none; overflow:auto;
+    font-variant-numeric:tabular-nums;
+  }
+  .tbl.on{display:block;}
+  .tbl table{width:100%; border-collapse:collapse; font-size:9.5px; color:#C6DCEE;}
+  .tbl th{
+    position:sticky; top:0; z-index:1; padding:4px 6px; text-align:right; font-weight:500;
+    white-space:nowrap; cursor:pointer; color:#8FB4D2; letter-spacing:.04em;
+    background:#0B2740; border-bottom:1px solid rgba(74,146,204,.3);
+  }
+  .tbl th:first-child,.tbl td:first-child{text-align:left;}
+  .tbl td{padding:3px 6px; text-align:right; white-space:nowrap;
+          border-bottom:1px solid rgba(74,146,204,.10);}
+  .tbl tbody tr:hover td{background:rgba(55,194,255,.10);}
+  .tbl th .ar{color:var(--dim); font-size:8px; margin-left:2px;}
+  .cell-b.tblon .chart{display:none;}
+
   @media (max-width:1180px){
     body{overflow:auto;}
     .screen{position:static; width:auto; height:auto; transform:none;
@@ -501,7 +607,7 @@ HTML = r"""<!DOCTYPE html>
     .top .clock{text-align:center;}
     .kpis{grid-template-columns:repeat(2,1fr); padding:10px 16px 0;}
     .tabs{padding:0 16px; overflow-x:auto;}
-    .tabs .tip{display:none;}
+    .tools{margin-left:0; padding-right:0;}
     .board,.board2{grid-template-columns:1fr; grid-template-rows:none; padding:10px 16px; height:auto;}
     .cell{height:320px;}
     .foot{padding:10px 16px; flex-wrap:wrap;}
@@ -526,7 +632,14 @@ HTML = r"""<!DOCTYPE html>
             aria-selected="false" aria-controls="page-region">区域与增速<em>4 图</em></button>
     <button class="tab" role="tab" data-p="profile" id="tab-profile"
             aria-selected="false" aria-controls="page-profile">市场画像<em>4 图</em></button>
-    <span class="tip">点击标签切换图表组，数据口径一致</span>
+    <div class="selcard" id="selcard" role="status" aria-live="polite"></div>
+    <div class="tools">
+      <input id="q" list="mkt-list" placeholder="搜索市场，如 德国" aria-label="搜索市场">
+      <datalist id="mkt-list"></datalist>
+      <button type="button" class="sel" id="btn-clear" title="清除选中市场">清除</button>
+      <button type="button" id="btn-png" title="导出当前页图片">导出图</button>
+      <button type="button" id="btn-csv" title="导出全部数据 CSV">导出数</button>
+    </div>
   </nav>
 
   <main class="page on" id="page-overview" role="tabpanel" aria-labelledby="tab-overview">
@@ -643,6 +756,8 @@ const QUAD_COLOR = {
   "负增长·份额降": STEEL
 };
 const charts = {};
+let sel = null;            // 当前选中的市场名，空表示未选中
+const drawnSel = {};       // 每张图最近一次绘制时用的选中值，用于按需重绘
 function init(id){
   const el = document.getElementById(id);
   if (charts[id]) charts[id].dispose();
@@ -710,11 +825,19 @@ function drawMonth(){
     symbol:"circle", symbolSize:4, lineStyle:{width:1.4, color:ORANGE},
     itemStyle:{color:ORANGE}
   });
+  const mkt = sel ? DATA.series_by_market[sel] : null;
+  if (mkt) {
+    series.push({
+      name:sel, type:"line", data:mkt, smooth:.25, symbol:"circle", symbolSize:3,
+      lineStyle:{width:1.5, color:MINT, type:"dashed"}, itemStyle:{color:MINT}
+    });
+  }
   c.setOption({
     grid:{left:40, right:40, top:26, bottom:22},
     tooltip:Object.assign({trigger:"axis", valueFormatter:v => v === null ? "—" : v}, tip),
     legend:{top:0, left:0, itemWidth:8, itemHeight:5, itemGap:10,
-            textStyle:{color:SUB, fontSize:9.5}, data:["2026","2025","同比"]},
+            textStyle:{color:SUB, fontSize:9.5},
+            data:["2026","2025","同比"].concat(mkt ? [sel] : [])},
     xAxis:{type:"category", data:M.months.map(x => x + "月"),
            axisLine:{lineStyle:{color:EDGE}}, axisTick:{show:false}, axisLabel:axLabel},
     yAxis:[
@@ -724,12 +847,14 @@ function drawMonth(){
     ],
     series:series
   }, true);
+  drawnSel["c_month"] = sel;
 }
 
 /* ── 02 增量贡献 ── */
 function drawCtr(){
   const c = init("c_ctr");
   const d = DATA.contribution;
+  const has = !!sel && d.names.indexOf(sel) >= 0;   // 选中市场不在本图时不整体压暗
   c.setOption({
     grid:{left:76, right:52, top:12, bottom:18},
     tooltip:Object.assign({trigger:"axis", axisPointer:{type:"shadow"},
@@ -739,14 +864,22 @@ function drawCtr(){
            axisTick:{show:false}, axisLabel:Object.assign({fontSize:10}, {color:TXT})},
     series:[{
       type:"bar", barWidth:"52%",
-      data:d.values.map((v,i) => ({
-        value:v, itemStyle:{color:d.colors[i]},
-        label:{show:true, position: v >= 0 ? "right" : "left", fontSize:9,
-               color: v >= 0 ? CYAN : ORANGE,
-               formatter: (v > 0 ? "+" : "") + v.toFixed(0)}
-      }))
+      data:d.values.map((v,i) => {
+        const on = sel === d.names[i], dim = has && !on;
+        return {
+          value:v,
+          itemStyle:{color:d.colors[i], opacity: dim ? .34 : 1,
+                     borderColor: on ? "#FFFFFF" : "transparent", borderWidth: on ? 1.5 : 0},
+          label:{show:true, position: v >= 0 ? "right" : "left", fontSize:9,
+                 color: v >= 0 ? CYAN : ORANGE,
+                 formatter: (v > 0 ? "+" : "") + v.toFixed(0)}
+        };
+      })
     }]
   }, true);
+  c.off("click");
+  c.on("click", p => toggleSel(p.name));
+  drawnSel["c_ctr"] = sel;
 }
 
 /* ── 03 Top10 ── */
@@ -756,6 +889,7 @@ function drawTop(){
   const names = t.names.slice().reverse();
   const vals = t.values.slice().reverse();
   const yoy = t.yoy.slice().reverse();
+  const has = !!sel && names.indexOf(sel) >= 0;
   c.setOption({
     grid:{left:72, right:96, top:12, bottom:18},
     tooltip:Object.assign({trigger:"axis", axisPointer:{type:"shadow"}}, tip),
@@ -764,17 +898,25 @@ function drawTop(){
            axisTick:{show:false}, axisLabel:{color:TXT, fontSize:10}},
     series:[{
       type:"bar", barWidth:"52%",
-      data:vals.map((v,i) => ({
-        value:v,
-        itemStyle:{color: (yoy[i] !== null && yoy[i] < 0) ? "#3D5772" : CYAN},
-        label:{show:true, position:"right", fontSize:9,
-               formatter: (yoy[i] === null ? "" :
-                 "{a|" + v.toFixed(0) + "} {b|" + (yoy[i] > 999 ? ">999%" :
-                   yoy[i] < -999 ? "<-999%" : sign(yoy[i]) + "%") + "}"),
-               rich:{a:{color:SUB, fontSize:9}, b:{color:ORANGE, fontSize:8.5}}}
-      }))
+      data:vals.map((v,i) => {
+        const on = sel === names[i], dim = has && !on;
+        return {
+          value:v,
+          itemStyle:{color: (yoy[i] !== null && yoy[i] < 0) ? "#3D5772" : CYAN,
+                     opacity: dim ? .34 : 1,
+                     borderColor: on ? "#FFFFFF" : "transparent", borderWidth: on ? 1.5 : 0},
+          label:{show:true, position:"right", fontSize:9,
+                 formatter: (yoy[i] === null ? "" :
+                   "{a|" + v.toFixed(0) + "} {b|" + (yoy[i] > 999 ? ">999%" :
+                     yoy[i] < -999 ? "<-999%" : sign(yoy[i]) + "%") + "}"),
+                 rich:{a:{color:SUB, fontSize:9}, b:{color:ORANGE, fontSize:8.5}}}
+        };
+      })
     }]
   }, true);
+  c.off("click");
+  c.on("click", p => toggleSel(p.name));
+  drawnSel["c_top"] = sel;
 }
 
 /* ── 04 区域 ── */
@@ -806,16 +948,23 @@ function drawRegion(){
 function drawQuad(){
   const c = init("c_quad");
   const Q = DATA.quadrant;
+  const has = !!sel && Q.points.some(p => p.name === sel);
   const CL = Q.xclip || {lo:null, hi:null};
   const clip = v => (v === null || CL.lo === null) ? v
                      : Math.max(CL.lo, Math.min(CL.hi, v));
   const groups = Q.order.map(k => ({
     name:k, type:"scatter",
-    data:Q.points.filter(p => p.quad === k).map(p => ({
-      value:[clip(p.x), p.y], raw:p.x, name:p.name, v:p.v, region:p.region,
-      symbolSize:p.size
-    })),
-    itemStyle:{color:QUAD_COLOR[k], opacity:.72, borderColor:"rgba(6,22,38,.8)", borderWidth:.6},
+    data:Q.points.filter(p => p.quad === k).map(p => {
+      const on = sel === p.name, dim = has && !on;
+      return {
+        value:[clip(p.x), p.y], raw:p.x, name:p.name, v:p.v, region:p.region,
+        symbolSize:p.size,
+        itemStyle: dim ? {opacity:.14}
+                        : (on ? {opacity:1, borderColor:"#FFFFFF", borderWidth:1.8} : undefined)
+      };
+    }),
+    itemStyle:{color:QUAD_COLOR[k], opacity: has ? .55 : .72,
+               borderColor:"rgba(6,22,38,.8)", borderWidth:.6},
     emphasis:{focus:"series"}
   }));
   c.setOption({
@@ -836,6 +985,9 @@ function drawQuad(){
         data:[{xAxis:0}, {yAxis:0}], label:{show:false}}, data:[]}
     ])
   }, true);
+  c.off("click");
+  c.on("click", p => { if (p.data && p.data.name) toggleSel(p.data.name); });
+  drawnSel["c_quad"] = sel;
 }
 
 /* ── 06 贸易方式（对数） ── */
@@ -949,7 +1101,16 @@ function drawHeat(){
   const h = DATA.heatmap;
   if (!h.data.length) return;
   const partners = h.partners.slice().reverse();
-  const rows = h.data.map(d => [d[0], partners.length - 1 - d[1], d[2]]);
+  const has = !!sel && h.partners.indexOf(sel) >= 0;
+  const rows = h.data.map(d => {
+    const on = sel === h.partners[d[1]], dim = has && !on;
+    return {
+      value:[d[0], h.partners.length - 1 - d[1], d[2]],
+      itemStyle: dim ? {opacity:.16}
+                      : (on ? {opacity:1, borderColor:"#FFFFFF", borderWidth:.9} : undefined)
+    };
+  });
+  const rowNames = h.partners.slice().reverse();
   c.setOption({
     grid:{left:78, right:56, top:10, bottom:44},
     tooltip:Object.assign({trigger:"item",
@@ -973,6 +1134,9 @@ function drawHeat(){
       emphasis:{itemStyle:{borderColor:CYAN, borderWidth:1}}
     }]
   }, true);
+  c.off("click");
+  c.on("click", p => { if (p.value) toggleSel(rowNames[p.value[1]]); });
+  drawnSel["c_heat"] = sel;
 }
 
 function drawCum(){
@@ -1159,11 +1323,342 @@ function showPage(key){
     profileReady = true;
     profileDrawOnce();
   }
+  syncSelection();
   resizeAll();
 }
 document.querySelectorAll(".tab").forEach(t => {
   t.addEventListener("click", () => showPage(t.dataset.p));
 });
+
+/* ══ 联动高亮：选中一个市场，相关图表同步响应 ══ */
+const MARKET = {};
+DATA.markets.forEach(m => { MARKET[m.n] = m; });
+const QUAD_NAMES = new Set(DATA.quadrant.points.map(p => p.name));
+
+function syncSelection(){
+  const jobs = [["c_month", drawMonth], ["c_ctr", drawCtr], ["c_top", drawTop],
+                ["c_quad", drawQuad], ["c_heat", drawHeat]];
+  jobs.forEach(([id, fn]) => {
+    const el = document.getElementById(id);
+    if (!el || el.clientWidth === 0 || el.clientHeight === 0) return;  // 隐藏页/表格态跳过
+    if (drawnSel[id] === sel) return;
+    fn();
+  });
+}
+
+function paintSelCard(){
+  const card = document.getElementById("selcard");
+  if (!sel){ card.className = "selcard"; card.innerHTML = ""; return; }
+  const m = MARKET[sel] || {n:sel, r:"", v:null, s:null, y:null, d:null, dm:null, q:null};
+  card.innerHTML =
+    '<span class="who"><b>' + m.n + '</b><i>' + (m.r || "") + '</i></span>' +
+    '<span class="kv">金额<b>' + (m.v === null ? "—" : m.v.toFixed(1) + " M$") + '</b></span>' +
+    '<span class="kv">份额<b>' + (m.s === null ? "—" : m.s.toFixed(2) + "%") + '</b></span>' +
+    '<span class="kv">同比<b>' +
+      (m.y === null ? "无基期" : (m.y > 999 ? ">999%" : m.y < -999 ? "<-999%"
+        : (m.y > 0 ? "+" : "") + m.y.toFixed(1) + "%")) + '</b></span>' +
+    '<span class="kv">份额变化<b>' +
+      (m.d === null ? "—" : (m.d > 0 ? "+" : "") + m.d.toFixed(2) + " pp") + '</b></span>' +
+    '<span class="tag">' + (m.q || "—") +
+      (m.dm === null ? "" : " · 增量 " + (m.dm > 0 ? "+" : "") + m.dm.toFixed(1) + " M$") +
+    '</span>' +
+    '<span class="x" id="sel-x" title="清除选中">✕</span>';
+  card.className = "selcard on";
+  document.getElementById("sel-x").onclick = () => setSel(null);
+}
+
+function setSel(name){
+  sel = name || null;
+  document.getElementById("btn-clear").classList.toggle("on", !!sel);
+  document.getElementById("q").value = sel || "";
+  paintSelCard();
+  if (sel && (QUAD_NAMES.has(sel) || DATA.heatmap.partners.indexOf(sel) >= 0)
+      && !document.getElementById("page-region").classList.contains("on")) {
+    showPage("region");
+  }
+  syncSelection();
+}
+function toggleSel(name){ setSel(name === sel ? null : name); }
+
+/* 搜索定位：输入或从候选中选择，回车取第一条模糊匹配 */
+const qEl = document.getElementById("q");
+document.getElementById("mkt-list").innerHTML =
+  DATA.markets.map(m => '<option value="' + m.n + '">' + m.r + '</option>').join("");
+function pickFromQuery(){
+  const v = qEl.value.trim();
+  if (!v) return;
+  if (MARKET[v]) return setSel(v);
+  const hit = DATA.markets.filter(m => m.n.indexOf(v) >= 0)[0];
+  if (hit) setSel(hit.n);
+}
+qEl.addEventListener("change", pickFromQuery);
+qEl.addEventListener("keydown", e => { if (e.key === "Enter") pickFromQuery(); });
+document.getElementById("btn-clear").onclick = () => setSel(null);
+
+/* ══ 图 / 表切换：每格右上角按钮，表格支持点表头排序 ══ */
+const TABLE_SPECS = {
+  c_month(){
+    const M = DATA.monthly;
+    return {cols:["月份","2026 M$","2025 M$","同比 %"],
+            rows:M.months.map((m,i) => [m + "月", M.cur[i], M.pre.length ? M.pre[i] : null, M.yoy[i]])};
+  },
+  c_ctr(){
+    const d = DATA.contribution;
+    return {cols:["市场","增量 M$"], rows:d.names.map((n,i) => [n, d.values[i]]).reverse()};
+  },
+  c_top(){
+    const t = DATA.top10;
+    return {cols:["市场","大区","金额 M$","份额 %","同比 %"],
+            rows:t.names.map((n,i) => [n, t.regions[i], t.values[i], t.shares[i], t.yoy[i]])};
+  },
+  c_region(){
+    const r = DATA.regions;
+    return {cols:["大区","2026 %","2025 %","金额 M$"],
+            rows:r.names.map((n,i) => [n, r.cur[i], r.pre[i], r.value[i]])};
+  },
+  c_cum(){
+    const d = DATA.cumulative;
+    return {cols:["月份","2026 累计","2025 累计","累计同比 %"],
+            rows:d.months.map((m,i) => [m + "月", d.cur[i], d.pre.length ? d.pre[i] : null, d.yoy[i]])};
+  },
+  c_mode(){
+    const items = DATA.modes.items.slice();
+    if (DATA.modes.others_share > 0.005) items.push({name:"其余合计", share:DATA.modes.others_share});
+    return {cols:["贸易方式","份额 %"], rows:items.map(x => [x.name, x.share])};
+  },
+  c_con(){
+    const k = DATA.concentration;
+    return {cols:["月份","CR3 %","CR5 %","HHI"],
+            rows:k.months.map((m,i) => [m + "月", k.cr3[i], k.cr5[i], k.hhi[i]])};
+  },
+  c_regm(){
+    const d = DATA.region_month;
+    return {cols:["大区"].concat(d.months.map(m => m + "月")),
+            rows:d.series.map(s => [s.name].concat(s.data))};
+  },
+  c_regcmp(){
+    const d = DATA.region_contrib;
+    return {cols:["大区","增量 M$"], rows:d.names.map((n,i) => [n, d.delta[i]])};
+  },
+  c_heat(){
+    const h = DATA.heatmap, map = {};
+    h.data.forEach(d => { map[d[1] + "_" + d[0]] = d[2]; });
+    return {cols:["市场"].concat(h.months.map(m => m + "月")),
+            rows:h.partners.map((n,y) => [n].concat(h.months.map((m,x) => {
+              const v = map[y + "_" + x];
+              return v === undefined ? null : v;
+            })))};
+  },
+  c_quad(){
+    const q = DATA.quadrant.points.slice().sort((a,b) => b.v - a.v);
+    return {cols:["市场","大区","同比 %","份额变化 pp","金额 M$","象限"],
+            rows:q.map(p => [p.name, p.region, p.x, p.y, p.v, p.quad])};
+  },
+  c_lor(){
+    const d = DATA.lorenz;
+    return {cols:["名次","累计覆盖 %"], rows:d.ranks.map((r,i) => [r, d.cum[i]])};
+  },
+  c_tier(){
+    const d = DATA.tiers;
+    return {cols:["分层","市场数","金额占比 %"],
+            rows:d.labels.map((n,i) => [n, d.counts[i], d.shares[i]])};
+  },
+  c_churn(){
+    const d = DATA.churn, amt = [d.cur_m[0], d.cur_m[1], d.pre_m[2]];
+    return {cols:["类别","市场数","金额 M$"], rows:d.labels.map((n,i) => [n, d.counts[i], amt[i]])};
+  },
+  c_first(){
+    const d = DATA.first_seen;
+    return {cols:["月份","新增市场数"], rows:d.months.map((m,i) => [m + "月", d.counts[i]])};
+  }
+};
+
+function renderTable(box, id){
+  const spec = TABLE_SPECS[id] && TABLE_SPECS[id]();
+  if (!spec){
+    box.innerHTML = '<div style="padding:10px;font-size:10px;color:#54718A">该图无对应表格</div>';
+    return;
+  }
+  let si = -1, desc = true;
+  const paint = () => {
+    const rows = spec.rows.slice();
+    if (si >= 0) rows.sort((a,b) => {
+      const x = a[si], y = b[si];
+      if (typeof x === "number" && typeof y === "number") return desc ? y - x : x - y;
+      const sx = x == null ? "" : String(x), sy = y == null ? "" : String(y);
+      return desc ? sy.localeCompare(sx, "zh") : sx.localeCompare(sy, "zh");
+    });
+    box.innerHTML = "<table><thead><tr>" + spec.cols.map((c,i) =>
+      '<th data-i="' + i + '">' + c +
+      (i === si ? '<span class="ar">' + (desc ? "▼" : "▲") + "</span>" : "") +
+      "</th>").join("") + "</tr></thead><tbody>" +
+      rows.map(r => "<tr>" + r.map(c => "<td>" + (c == null ? "—" : c) + "</td>").join("") + "</tr>").join("") +
+      "</tbody></table>";
+    box.querySelectorAll("th").forEach(th => {
+      th.onclick = () => {
+        const i = +th.dataset.i;
+        if (i === si) desc = !desc; else { si = i; desc = true; }
+        paint();
+      };
+    });
+  };
+  paint();
+}
+
+document.querySelectorAll(".chart").forEach(el => {
+  const holder = el.closest(".sub") || el.closest(".cell");
+  const shell = el.closest(".cell-b");
+  if (!holder || !shell) return;
+  const tbl = document.createElement("div");
+  tbl.className = "tbl";
+  shell.appendChild(tbl);
+  const btn = document.createElement("button");
+  btn.type = "button";
+  btn.className = "tbtn";
+  btn.textContent = "表";
+  btn.title = "切换 图 / 表";
+  btn.onclick = () => {
+    const on = !tbl.classList.contains("on");
+    if (on && !tbl.dataset.built){ renderTable(tbl, el.id); tbl.dataset.built = "1"; }
+    tbl.classList.toggle("on", on);
+    shell.classList.toggle("tblon", on);
+    btn.classList.toggle("on", on);
+    btn.textContent = on ? "图" : "表";
+    if (!on) syncSelection();
+  };
+  holder.appendChild(btn);
+});
+
+/* ══ 导出：当前页 PNG / 全部数据 CSV ══ */
+function downloadURL(url, name){
+  const a = document.createElement("a");
+  a.href = url; a.download = name;
+  document.body.appendChild(a); a.click(); a.remove();
+}
+function loadImg(src){
+  return new Promise((res, rej) => {
+    const im = new Image();
+    im.onload = () => res(im);
+    im.onerror = rej;
+    im.src = src;
+  });
+}
+
+async function exportPNG(){
+  const page = document.querySelector(".page.on");
+  const tab = document.querySelector(".tab.on");
+  const tabName = (tab.textContent || "").replace(/[0-9\s]*图\s*$/, "").trim();
+  const box = page.getBoundingClientRect();
+  const S = 2;
+  const cv = document.createElement("canvas");
+  cv.width = Math.round(box.width * S);
+  cv.height = Math.round(box.height * S);
+  const ctx = cv.getContext("2d");
+  ctx.scale(S, S);
+  ctx.fillStyle = "#04101C";
+  ctx.fillRect(0, 0, box.width, box.height);
+  const items = [...page.querySelectorAll(".chart")].map(el => ({
+    el, holder: el.closest(".sub") || el.closest(".cell"), chart: charts[el.id]
+  })).filter(x => x.chart && x.el.clientWidth > 0 && x.el.clientHeight > 0);
+  const seen = new Set();
+  items.forEach(x => {
+    if (seen.has(x.holder)) return;
+    seen.add(x.holder);
+    const r = x.holder.getBoundingClientRect();
+    const px = r.left - box.left, py = r.top - box.top;
+    ctx.fillStyle = "rgba(11,39,64,.94)";
+    ctx.fillRect(px, py, r.width, r.height);
+    ctx.strokeStyle = "rgba(74,146,204,.30)";
+    ctx.lineWidth = 1;
+    ctx.strokeRect(px + .5, py + .5, r.width - 1, r.height - 1);
+    const h2 = x.holder.querySelector(".cell-h h2");
+    const sp = x.holder.querySelector(".cell-h span");
+    ctx.textBaseline = "top";
+    ctx.textAlign = "left";
+    if (h2){
+      ctx.fillStyle = "#D6E8F6";
+      ctx.font = '600 12px "Microsoft YaHei", sans-serif';
+      ctx.fillText(h2.textContent, px + 12, py + 8);
+      if (sp && sp.textContent){
+        const w = ctx.measureText(h2.textContent).width;
+        ctx.fillStyle = "#54718A";
+        ctx.font = '10px "Microsoft YaHei", sans-serif';
+        ctx.fillText(sp.textContent, px + 12 + w + 8, py + 9);
+      }
+    }
+  });
+  for (const x of items){
+    const r = x.el.getBoundingClientRect();
+    const im = await loadImg(x.chart.getDataURL({pixelRatio: 2, backgroundColor: "transparent"}));
+    ctx.drawImage(im, r.left - box.left, r.top - box.top, r.width, r.height);
+  }
+  ctx.fillStyle = "#54718A";
+  ctx.font = '10px "Microsoft YaHei", sans-serif';
+  ctx.fillText("数据来源：海关总署统计平台 · HS 8806 · 金额口径 · 2026 年 1–10 月", 12, box.height - 16);
+  downloadURL(cv.toDataURL("image/png"), "无人机出口大屏_" + tabName + ".png");
+}
+
+const csvCell = v => {
+  const s = (v === null || v === undefined) ? "" : String(v);
+  return /[",\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s;
+};
+function buildCSV(){
+  const L = [];
+  const seg = (title, head, rows) => {
+    L.push("# " + title);
+    L.push(head.map(csvCell).join(","));
+    rows.forEach(r => L.push(r.map(csvCell).join(",")));
+    L.push("");
+  };
+  const M = DATA.monthly, C = DATA.cumulative, K = DATA.concentration, H = DATA.heatmap;
+  seg("月度金额（百万美元）与同比", ["月份","2026","2025","同比%"],
+      M.months.map((m,i) => [m + "月", M.cur[i], M.pre.length ? M.pre[i] : "", M.yoy[i]]));
+  seg("累计出口额与累计同比", ["月份","2026累计","2025累计","累计同比%"],
+      C.months.map((m,i) => [m + "月", C.cur[i], C.pre.length ? C.pre[i] : "", C.yoy[i]]));
+  seg("市场全量", ["市场","大区","金额M$","份额%","同比%","份额变化pp","增量M$","象限"],
+      DATA.markets.map(m => [m.n, m.r, m.v, m.s, m.y, m.d, m.dm, m.q]));
+  seg("区域份额", ["大区","2026%","2025%","金额M$"],
+      DATA.regions.names.map((n,i) => [n, DATA.regions.cur[i], DATA.regions.pre[i], DATA.regions.value[i]]));
+  const rm = DATA.region_month;
+  seg("区域月度金额（百万美元）", ["大区"].concat(rm.months.map(m => m + "月")),
+      rm.series.map(s => [s.name].concat(s.data)));
+  seg("集中度", ["月份","CR3%","CR5%","HHI"],
+      K.months.map((m,i) => [m + "月", K.cr3[i], K.cr5[i], K.hhi[i]]));
+  seg("贸易方式", ["方式","份额%"], DATA.modes.items.map(x => [x.name, x.share]));
+  const map = {};
+  H.data.forEach(d => { map[d[1] + "_" + d[0]] = d[2]; });
+  seg("国别月度同比%", ["市场"].concat(H.months.map(m => m + "月")),
+      H.partners.map((n,y) => [n].concat(H.months.map((m,x) => {
+        const v = map[y + "_" + x];
+        return v === undefined ? "" : v;
+      }))));
+  seg("四象限样本", ["市场","大区","同比%","份额变化pp","金额M$","象限"],
+      DATA.quadrant.points.map(p => [p.name, p.region, p.x, p.y, p.v, p.quad]));
+  seg("市场长尾", ["名次","累计覆盖%"], DATA.lorenz.ranks.map((r,i) => [r, DATA.lorenz.cum[i]]));
+  seg("市场分层", ["分层","市场数","金额占比%"],
+      DATA.tiers.labels.map((n,i) => [n, DATA.tiers.counts[i], DATA.tiers.shares[i]]));
+  const ch = DATA.churn, amt = [ch.cur_m[0], ch.cur_m[1], ch.pre_m[2]];
+  seg("市场进出", ["类别","市场数","金额M$"], ch.labels.map((n,i) => [n, ch.counts[i], amt[i]]));
+  seg("新增市场首次出现月份", ["月份","新增市场数"],
+      DATA.first_seen.months.map((m,i) => [m + "月", DATA.first_seen.counts[i]]));
+  return L.join("\r\n");
+}
+
+document.getElementById("btn-png").onclick = () => {
+  const b = document.getElementById("btn-png");
+  b.disabled = true;
+  b.textContent = "导出中";
+  exportPNG().catch(e => console.error(e)).finally(() => {
+    b.disabled = false;
+    b.textContent = "导出图";
+  });
+};
+document.getElementById("btn-csv").onclick = () => {
+  const blob = new Blob(["\ufeff" + buildCSV()], {type:"text/csv;charset=utf-8"});
+  const url = URL.createObjectURL(blob);
+  downloadURL(url, "无人机出口_全部数据.csv");
+  setTimeout(() => URL.revokeObjectURL(url), 2000);
+};
 
 const ro = new ResizeObserver(resizeAll);
 document.querySelectorAll(".chart").forEach(el => ro.observe(el));
